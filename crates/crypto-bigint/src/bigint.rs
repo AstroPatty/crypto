@@ -1,4 +1,9 @@
-struct BigUInt<const S: usize> {
+#[derive(Copy, Clone)]
+pub(crate) struct BigUInt<const S: usize> {
+    pub(crate) limbs: [u64; S], // least -> most significant
+}
+#[derive(Copy, Clone)]
+pub(crate) struct BigInt<const S: usize> {
     pub(crate) limbs: [u64; S], // least -> most significant
 }
 
@@ -10,27 +15,74 @@ type UInt2048 = BigUInt<32>;
 type UInt4096 = BigUInt<64>;
 
 impl<const S: usize> BigUInt<S> {
-    fn widening_mul<const O: usize>(&self, other: &BigUInt<S>) -> Option<BigUInt<O>> {
-        let mut output: [u64; O] = [0; O];
-        if (output.len() % 2) != 0 {
+    pub(crate) fn zero() -> BigUInt<S> {
+        let limbs: [u64; S] = [0; S];
+        return BigUInt { limbs };
+    }
+    pub(crate) fn one() -> BigUInt<S> {
+        let mut limbs: [u64; S] = [0; S];
+        limbs[0] = 1;
+        return BigUInt { limbs };
+    }
+    pub(crate) fn nbits(&self) -> usize {
+        return self.limbs.len() * 64;
+    }
+    pub(crate) fn nwords(&self) -> usize {
+        return self.limbs.len();
+    }
+
+    pub(crate) fn get_bit(&self, bitnum: usize) -> Option<bool> {
+        let limbnum = bitnum / 64;
+        if limbnum > self.nwords() {
             return None;
         }
+        let bitnum = bitnum % 64;
+        let limb = self.limbs[limbnum];
+        let bit = (limb >> bitnum) & 1;
+        return Some(bit == 1);
+    }
+}
 
-        for i in 0..self.limbs.len() {
-            let mut carry: u64 = 0;
-            for j in 0..self.limbs.len() {
-                if (i + j + 1) >= output.len() {
-                    return None;
-                }
-                let prod: u128 = (self.limbs[i] as u128) * (other.limbs[j] as u128)
-                    + (output[i + j] as u128)
-                    + (carry as u128);
-                output[i + j] = prod as u64;
-                carry = (prod >> 64) as u64;
-            }
-            output[i + self.limbs.len()] = carry;
+impl<const S: usize> BigInt<S> {
+    pub(crate) fn zero() -> BigUInt<S> {
+        let limbs: [u64; S] = [0; S];
+        return BigUInt { limbs };
+    }
+    pub(crate) fn one() -> BigUInt<S> {
+        let mut limbs: [u64; S] = [0; S];
+        limbs[0] = 1;
+        return BigUInt { limbs };
+    }
+    pub(crate) fn nbits(&self) -> usize {
+        return self.limbs.len() * 64;
+    }
+    pub(crate) fn nwords(&self) -> usize {
+        return self.limbs.len();
+    }
+    pub(crate) fn is_negative(&self) -> bool {
+        (self.limbs[self.nwords() - 1] >> 63) == 1
+    }
+
+    pub(crate) fn get_bit(&self, bitnum: usize) -> Option<bool> {
+        let limbnum = bitnum / 64;
+        if limbnum > self.nwords() {
+            return None;
         }
-        return Some(BigUInt { limbs: output });
+        let bitnum = bitnum % 64;
+        let limb = self.limbs[limbnum];
+        let bit = (limb >> bitnum) & 1;
+        return Some(bit == 1);
+    }
+}
+
+impl<const S: usize> From<BigUInt<S>> for BigInt<S> {
+    fn from(value: BigUInt<S>) -> BigInt<S> {
+        BigInt { limbs: value.limbs }
+    }
+}
+impl<const S: usize> From<BigInt<S>> for BigUInt<S> {
+    fn from(value: BigInt<S>) -> BigUInt<S> {
+        BigUInt { limbs: value.limbs }
     }
 }
 
@@ -80,18 +132,20 @@ mod tests {
 
     #[test]
     fn zero_times_anything_is_zero() {
-        let x = [0x1234, MAX, 0, 0xffff_0000_ffff_0000];
-        assert_eq!(mul::<4, 8>([0; 4], x), [0; 8]);
-        assert_eq!(mul::<4, 8>(x, [0; 4]), [0; 8]);
+        let x = big([0x1234, MAX, 0, 0xffff_0000_ffff_0000]);
+        let zero = BigUInt::<4>::zero();
+        let expected = BigUInt::<8>::zero().limbs;
+        assert_eq!(zero.widening_mul::<8>(&x).unwrap().limbs, expected);
+        assert_eq!(x.widening_mul::<8>(&zero).unwrap().limbs, expected);
     }
 
     #[test]
     fn one_is_multiplicative_identity() {
-        let x = [0x1234, MAX, 0, 0xffff_0000_ffff_0000];
-        let one = [1, 0, 0, 0];
+        let x = big([0x1234, MAX, 0, 0xffff_0000_ffff_0000]);
+        let one = BigUInt::<4>::one();
         let expected = [0x1234, MAX, 0, 0xffff_0000_ffff_0000, 0, 0, 0, 0];
-        assert_eq!(mul::<4, 8>(x, one), expected);
-        assert_eq!(mul::<4, 8>(one, x), expected);
+        assert_eq!(x.widening_mul::<8>(&one).unwrap().limbs, expected);
+        assert_eq!(one.widening_mul::<8>(&x).unwrap().limbs, expected);
     }
 
     #[test]
@@ -179,11 +233,11 @@ mod tests {
     #[test]
     fn max_times_one_all_sizes() {
         fn check<const S: usize, const O: usize>() {
-            let mut one = [0u64; S];
-            one[0] = 1;
+            let one = BigUInt::<S>::one();
             let mut expected = [0u64; O];
             expected[..S].fill(MAX);
-            assert_eq!(mul::<S, O>([MAX; S], one), expected, "S = {S}");
+            let out = big([MAX; S]).widening_mul::<O>(&one).unwrap();
+            assert_eq!(out.limbs, expected, "S = {S}");
         }
         check::<2, 4>();
         check::<8, 16>();
@@ -286,11 +340,7 @@ mod tests {
         assert_eq!(out.limbs, [1, 0, MAX - 1, MAX]);
 
         let a: UInt2048 = big([MAX; 32]);
-        let one: UInt2048 = big({
-            let mut l = [0; 32];
-            l[0] = 1;
-            l
-        });
+        let one = UInt2048::one();
         let out: UInt4096 = a.widening_mul(&one).unwrap();
         assert_eq!(out.limbs[..32], [MAX; 32]);
         assert_eq!(out.limbs[32..], [0; 32]);
