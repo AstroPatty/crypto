@@ -1,10 +1,24 @@
 use generic_array::sequence::GenericSequence;
-use generic_array::typenum::{Prod, Sum, U2};
+use generic_array::typenum::{Quot, Sum, U2, U4, U8, U16, U32, U64};
 use generic_array::{ArrayLength, GenericArray};
-use std::ops::Add;
+use std::ops::{Add, Div, Sub};
 use std::ptr;
 
 pub(crate) type Double<S> = Sum<S, S>;
+pub(crate) type Half<S> = Quot<S, U2>;
+pub(crate) type UInt128 = BigUInt<U2>;
+pub(crate) type UInt256 = BigUInt<U4>;
+pub(crate) type UInt512 = BigUInt<U8>;
+pub(crate) type UInt1024 = BigUInt<U16>;
+pub(crate) type UInt2048 = BigUInt<U32>;
+pub(crate) type UInt4096 = BigUInt<U64>;
+
+pub(crate) type Int128 = BigInt<U2>;
+pub(crate) type Int256 = BigInt<U4>;
+pub(crate) type Int512 = BigInt<U8>;
+pub(crate) type Int1024 = BigInt<U16>;
+pub(crate) type Int2048 = BigInt<U32>;
+pub(crate) type Int4096 = BigInt<U64>;
 
 #[derive(Clone, Debug)]
 pub(crate) struct BigUInt<S: ArrayLength> {
@@ -25,12 +39,71 @@ impl<S: ArrayLength> BigUInt<S> {
         limbs[0] = 1;
         return BigUInt { limbs };
     }
+    pub(crate) fn gte(&self, other: &BigUInt<S>) -> bool {
+        for (i, &lhs_limb) in self.limbs.iter().enumerate().rev() {
+            let rhs_limb = other.limbs[i];
+            if lhs_limb > rhs_limb {
+                return true;
+            } else if rhs_limb > lhs_limb {
+                return false;
+            }
+        }
+        return true;
+    }
+    pub(crate) fn bits(&self) -> impl DoubleEndedIterator<Item = bool> {
+        self.limbs
+            .iter()
+            .flat_map(|&limb| (0..64).map(move |bitnum| ((limb >> bitnum) & 1) == 1))
+    }
+
+    pub(crate) fn shift_right_one(&self) -> BigUInt<S> {
+        let len = self.limbs.len();
+        let mut limbs: GenericArray<u64, S> = GenericArray::default();
+        limbs.as_mut_slice()[0..len - 1].copy_from_slice(&self.limbs[1..]);
+        BigUInt { limbs }
+    }
+    pub(crate) fn bit_shift_left(&self) -> BigUInt<S> {
+        let mut carry: u64 = 0;
+        let mut output: GenericArray<u64, S> = GenericArray::default();
+        for (i, &limb) in self.limbs.iter().enumerate() {
+            output[i] = (limb << 1) + carry;
+            carry = ((limb >> 63) == 1) as u64;
+        }
+        BigUInt { limbs: output }
+    }
+
     pub(crate) fn nbits(&self) -> usize {
         return self.limbs.len() * 64;
     }
     pub(crate) fn nwords(&self) -> usize {
         return self.limbs.len();
     }
+    pub(crate) fn mod_2rn(&self, power: usize) -> Self {
+        let limb_index = power / 64;
+        let bit_index = power % 64;
+        let mut limbs: GenericArray<u64, S> = GenericArray::default();
+        for (i, &val) in self.limbs.iter().enumerate() {
+            if i != limb_index {
+                limbs[i] = val;
+                continue;
+            }
+            let mask = (1 << bit_index) - 1;
+            limbs[i] = val & mask;
+            break;
+        }
+        BigUInt { limbs }
+    }
+    pub(crate) fn negate(&self) -> Option<BigInt<S>> {
+        if self.get_bit(self.limbs.len() * 64 - 1).unwrap() {
+            return None;
+        }
+        let mut output: BigInt<S> = BigInt::negative_one();
+        for (i, limb) in self.limbs.iter().enumerate() {
+            output.limbs[i] ^= limb;
+        }
+        output.checked_add(&BigInt::<S>::one())
+    }
+
     pub(crate) fn get_bit(&self, bitnum: usize) -> Option<bool> {
         let limbnum = bitnum / 64;
         if limbnum > self.nwords() {
@@ -65,6 +138,10 @@ impl<S: ArrayLength> BigInt<S> {
     pub(crate) fn is_negative(&self) -> bool {
         (self.limbs[self.nwords() - 1] >> 63) == 1
     }
+    pub(crate) fn negate(&self) -> Option<BigInt<S>> {
+        let self_uint: BigUInt<S> = self.clone().into();
+        self_uint.negate()
+    }
 
     pub(crate) fn get_bit(&self, bitnum: usize) -> Option<bool> {
         let limbnum = bitnum / 64;
@@ -88,6 +165,19 @@ impl<S: ArrayLength + Add> BigUInt<S> {
             let src_ptr = self.limbs.as_ptr();
             let dst_ptr = output.limbs.as_mut_ptr();
             ptr::copy_nonoverlapping(src_ptr, dst_ptr, self.nwords());
+        }
+        output
+    }
+}
+impl<S: ArrayLength + Div<U2>> BigUInt<S> {
+    pub(crate) fn truncate_from(wide: &BigUInt<Double<S>>) -> BigUInt<S>
+    where
+        S: Add,
+        Double<S>: ArrayLength,
+    {
+        let mut output = BigUInt::<S>::zero();
+        for i in 0..wide.limbs.len() / 2 {
+            output.limbs[i] = wide.limbs[i];
         }
         output
     }
@@ -295,5 +385,132 @@ mod tests {
         for v in [0i64, 1, -1, i64::MAX, i64::MIN, -0x0fed_cba9_8765_4321] {
             assert_eq!(BigInt::<U1>::from(v).limbs[0] as i64, v, "{v}");
         }
+    }
+
+    // ======== BigUInt::gte ========
+
+    fn gte<S: ArrayLength>(a: GenericArray<u64, S>, b: GenericArray<u64, S>) -> bool {
+        BigUInt { limbs: a }.gte(&BigUInt { limbs: b })
+    }
+
+    #[test]
+    fn gte_single_limb_matches_u64() {
+        let values = [0, 1, 2, 1 << 32, (1 << 63) - 1, 1 << 63, MAX - 1, MAX];
+        for a in values {
+            for b in values {
+                assert_eq!(gte::<U1>(arr![a], arr![b]), a >= b, "{a:#x} >= {b:#x}");
+            }
+        }
+    }
+
+    #[test]
+    fn gte_two_limbs_matches_u128() {
+        // every combination of these as low and high limbs
+        let limbs = [0, 1, 2, 1 << 63, MAX - 1, MAX];
+        let values: Vec<u128> = limbs
+            .iter()
+            .flat_map(|&hi| limbs.map(|lo| (hi as u128) << 64 | lo as u128))
+            .collect();
+        let split = |v: u128| arr![v as u64, (v >> 64) as u64];
+        for &a in &values {
+            for &b in &values {
+                assert_eq!(gte::<U2>(split(a), split(b)), a >= b, "{a:#x} >= {b:#x}");
+            }
+        }
+    }
+
+    #[test]
+    fn gte_is_true_for_equal_values_all_sizes() {
+        fn check<S: ArrayLength>() {
+            for value in [0, 1, 1 << 63, MAX] {
+                assert!(
+                    gte(filled::<S>(value), filled::<S>(value)),
+                    "value = {value:#x}, S = {}",
+                    S::USIZE
+                );
+            }
+        }
+        check::<U1>();
+        check::<U2>();
+        check::<U4>();
+        check::<U8>();
+        check::<U16>();
+        check::<U32>();
+        check::<U64>();
+    }
+
+    #[test]
+    fn gte_detects_a_difference_in_any_single_limb_all_sizes() {
+        fn check<S: ArrayLength>() {
+            let base = filled::<S>(5);
+            for i in 0..S::USIZE {
+                let mut bigger = base.clone();
+                bigger[i] += 1;
+                assert!(
+                    gte(bigger.clone(), base.clone()),
+                    "limb {i}, S = {}",
+                    S::USIZE
+                );
+                assert!(!gte(base.clone(), bigger), "limb {i}, S = {}", S::USIZE);
+            }
+        }
+        check::<U1>();
+        check::<U2>();
+        check::<U4>();
+        check::<U8>();
+        check::<U16>();
+        check::<U32>();
+        check::<U64>();
+    }
+
+    #[test]
+    fn gte_higher_limb_outweighs_all_lower_limbs() {
+        fn check<S: ArrayLength>() {
+            // 2^(64i) against 2^(64i) - 1
+            for i in 1..S::USIZE {
+                let mut high = filled::<S>(0);
+                high[i] = 1;
+                let mut low = filled::<S>(0);
+                low[..i].fill(MAX);
+                assert!(gte(high.clone(), low.clone()), "limb {i}, S = {}", S::USIZE);
+                assert!(!gte(low, high), "limb {i}, S = {}", S::USIZE);
+            }
+        }
+        check::<U2>();
+        check::<U4>();
+        check::<U8>();
+        check::<U16>();
+        check::<U32>();
+        check::<U64>();
+    }
+
+    #[test]
+    fn gte_most_significant_differing_limb_decides() {
+        let cases = [
+            (arr![0, 0, 0, 1], arr![MAX, MAX, MAX, 0]),
+            (arr![0, 0, 2, 7], arr![MAX, MAX, 1, 7]),
+            (arr![0, 9, 3, 7], arr![MAX, 8, 3, 7]),
+            (arr![1, MAX, 0, 1 << 63], arr![MAX, 0, MAX, (1 << 63) - 1]),
+        ];
+        for (big, small) in cases {
+            assert!(gte::<U4>(big, small), "{big:x?} >= {small:x?}");
+            assert!(!gte::<U4>(small, big), "{small:x?} >= {big:x?}");
+        }
+    }
+
+    #[test]
+    fn gte_zero_and_max() {
+        let zero = BigUInt::<U4>::zero();
+        let one = BigUInt::<U4>::one();
+        let max = BigUInt::<U4> { limbs: filled(MAX) };
+        assert!(one.gte(&zero));
+        assert!(max.gte(&one));
+        assert!(max.gte(&zero));
+        assert!(!zero.gte(&one));
+        assert!(!one.gte(&max));
+        assert!(!zero.gte(&max));
+        assert!(zero.gte(&zero));
+        assert!(one.gte(&one));
+        assert!(max.gte(&max));
     }
 }

@@ -10,6 +10,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "crypto-core"
+version = "0.1.0"
+
+[[package]]
+name = "crypto-rsa"
+version = "0.1.0"
+
+[[package]]
 name = "generic-array"
 version = "1.4.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"

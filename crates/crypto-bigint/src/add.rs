@@ -3,7 +3,7 @@ use generic_array::{ArrayLength, GenericArray};
 use crate::bigint::{BigInt, BigUInt};
 
 impl<S: ArrayLength> BigUInt<S> {
-    fn carrying_add(&self, rhs: &BigUInt<S>) -> (BigUInt<S>, bool) {
+    pub(crate) fn carrying_add(&self, rhs: &BigUInt<S>) -> (BigUInt<S>, bool) {
         let mut carry = false;
         let mut output = GenericArray::<u64, S>::default();
         for (i, (&lhs_limb, &rhs_limb)) in self.limbs.iter().zip(&rhs.limbs).enumerate() {
@@ -11,17 +11,26 @@ impl<S: ArrayLength> BigUInt<S> {
         }
         return (BigUInt { limbs: output }, carry);
     }
-    fn checked_add(&self, rhs: &BigUInt<S>) -> Option<BigUInt<S>> {
+    pub(crate) fn checked_add(&self, rhs: &BigUInt<S>) -> Option<BigUInt<S>> {
         let (result, carry) = self.carrying_add(rhs);
         if carry { None } else { Some(result) }
     }
-    fn wrapping_add(&self, rhs: &BigUInt<S>) -> BigUInt<S> {
+    pub(crate) fn wrapping_add(&self, rhs: &BigUInt<S>) -> BigUInt<S> {
         let (result, _) = self.carrying_add(rhs);
         result
     }
+
+    pub(crate) fn wrapping_subtract(&self, rhs: &BigUInt<S>) -> BigUInt<S> {
+        let mut limbs: GenericArray<u64, S> = GenericArray::default();
+        let mut borrow = false;
+        for (i, lhs) in self.limbs.iter().enumerate() {
+            (limbs[i], borrow) = lhs.borrowing_sub(rhs.limbs[i], borrow);
+        }
+        BigUInt { limbs }
+    }
 }
 impl<S: ArrayLength> BigInt<S> {
-    fn carrying_add(&self, rhs: &BigInt<S>) -> (BigInt<S>, bool) {
+    pub(crate) fn carrying_add(&self, rhs: &BigInt<S>) -> (BigInt<S>, bool) {
         let lhs: BigUInt<S> = self.clone().into();
         let same_sign = !(self.is_negative() ^ rhs.is_negative());
         let (result_uint, _) = lhs.carrying_add(&rhs.clone().into());
@@ -29,7 +38,7 @@ impl<S: ArrayLength> BigInt<S> {
         let carry = same_sign && (rhs.is_negative() != result.is_negative());
         (result, carry)
     }
-    fn checked_add(&self, rhs: &BigInt<S>) -> Option<BigInt<S>> {
+    pub(crate) fn checked_add(&self, rhs: &BigInt<S>) -> Option<BigInt<S>> {
         let (result, overflow) = self.carrying_add(rhs);
         if overflow { None } else { Some(result) }
     }
@@ -1436,5 +1445,298 @@ mod tests {
         for (a, b) in cases {
             assert_eq!(swrapping(a, b), wrapping(a, b), "{a:x?} + {b:x?}");
         }
+    }
+
+    // ======== BigUInt::wrapping_subtract ========
+
+    fn wsub<S: ArrayLength>(
+        a: GenericArray<u64, S>,
+        b: GenericArray<u64, S>,
+    ) -> GenericArray<u64, S> {
+        big(a).wrapping_subtract(&big(b)).limbs
+    }
+
+    #[test]
+    fn wrapping_subtract_single_limb_matches_u64() {
+        let values = [0, 1, 2, 1 << 32, (1 << 63) - 1, 1 << 63, MAX - 1, MAX];
+        for a in values {
+            for b in values {
+                assert_eq!(
+                    wsub::<U1>(arr![a], arr![b]),
+                    arr![a.wrapping_sub(b)],
+                    "{a:#x} - {b:#x}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn wrapping_subtract_two_limbs_matches_u128() {
+        // every combination of these as low and high limbs
+        let limbs = [0, 1, 2, 1 << 63, MAX - 1, MAX];
+        let values: Vec<u128> = limbs
+            .iter()
+            .flat_map(|&hi| limbs.map(|lo| (hi as u128) << 64 | lo as u128))
+            .collect();
+        let split = |v: u128| arr![v as u64, (v >> 64) as u64];
+        for &a in &values {
+            for &b in &values {
+                assert_eq!(
+                    wsub::<U2>(split(a), split(b)),
+                    split(a.wrapping_sub(b)),
+                    "{a:#x} - {b:#x}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn wrapping_subtract_zero_and_self_all_sizes() {
+        fn check<S: ArrayLength>() {
+            let mut x = filled::<S>(0x1234_5678_9abc_def0);
+            x[0] = MAX;
+            assert_eq!(wsub(x.clone(), filled::<S>(0)), x, "S = {}", S::USIZE);
+            assert_eq!(wsub(x.clone(), x), filled::<S>(0), "S = {}", S::USIZE);
+        }
+        check::<U1>();
+        check::<U2>();
+        check::<U4>();
+        check::<U8>();
+        check::<U16>();
+        check::<U32>();
+        check::<U64>();
+    }
+
+    #[test]
+    fn wrapping_subtract_borrow_ripples_through_every_limb_all_sizes() {
+        fn check<S: ArrayLength>() {
+            let mut one = filled::<S>(0);
+            one[0] = 1;
+            // 0 - 1 wraps to all ones
+            assert_eq!(
+                wsub(filled::<S>(0), one.clone()),
+                filled::<S>(MAX),
+                "S = {}",
+                S::USIZE
+            );
+            // 2^(64(S-1)) - 1: the top limb is consumed by the borrow
+            let mut top = filled::<S>(0);
+            top[S::USIZE - 1] = 1;
+            let mut expected = filled::<S>(MAX);
+            expected[S::USIZE - 1] = 0;
+            assert_eq!(wsub(top, one), expected, "S = {}", S::USIZE);
+        }
+        check::<U1>();
+        check::<U2>();
+        check::<U4>();
+        check::<U8>();
+        check::<U16>();
+        check::<U32>();
+        check::<U64>();
+    }
+
+    #[test]
+    fn wrapping_subtract_borrow_between_limbs() {
+        assert_eq!(
+            wsub::<U4>(arr![0, 5, 0, 0], arr![1, 0, 0, 0]),
+            arr![MAX, 4, 0, 0]
+        );
+        // borrow into a limb that is itself equal to the subtrahend limb
+        assert_eq!(
+            wsub::<U4>(arr![0, 7, 9, 0], arr![1, 7, 0, 0]),
+            arr![MAX, MAX, 8, 0]
+        );
+        // incoming borrow on a MAX subtrahend limb
+        assert_eq!(
+            wsub::<U4>(arr![0, 3, 1, 0], arr![1, MAX, 0, 0]),
+            arr![MAX, 3, 0, 0]
+        );
+    }
+
+    #[test]
+    fn wrapping_subtract_undoes_wrapping_add() {
+        let cases = [
+            (arr![MAX, 0, MAX, 5], arr![1, MAX, 0, MAX]),
+            (arr![MAX, MAX, MAX, MAX], arr![1, 0, 0, 0]),
+            (arr![0x1234, MAX, 7, 0], arr![MAX, MAX, MAX, 0]),
+            (arr![0, 0, 0, 1 << 63], arr![0, 0, 0, 1 << 63]),
+        ];
+        for (a, b) in cases {
+            assert_eq!(wsub::<U4>(wrapping(a, b), b), a, "{a:x?} + {b:x?} - {b:x?}");
+        }
+    }
+
+    #[test]
+    fn wrapping_subtract_known_answer() {
+        assert_eq!(
+            wsub(
+                arr![0x97b750923ceb3ffd, 0x216363698b529b4a],
+                arr![0xea7b5bf55eb561a4, 0x795b929e9a9a80fd]
+            ),
+            arr![0xad3bf49cde35de59, 0xa807d0caf0b81a4c]
+        );
+        assert_eq!(
+            wsub(
+                arr![0xea7b5bf55eb561a4, 0x795b929e9a9a80fd],
+                arr![0x97b750923ceb3ffd, 0x216363698b529b4a]
+            ),
+            arr![0x52c40b6321ca21a7, 0x57f82f350f47e5b3]
+        );
+        assert_eq!(
+            wsub(
+                arr![
+                    0x94b2b8fda02f34a6,
+                    0x9b08923d10c67fd9,
+                    0xe8a8529f035efa25,
+                    0x781f9c58d6645fa9
+                ],
+                arr![
+                    0x8d0038ec42650644,
+                    0x311624273bfd1d33,
+                    0xb7970386fee29476,
+                    0x8a7d43b578633074
+                ]
+            ),
+            arr![
+                0x07b280115dca2e62,
+                0x69f26e15d4c962a6,
+                0x31114f18047c65af,
+                0xeda258a35e012f35
+            ]
+        );
+        assert_eq!(
+            wsub(
+                arr![
+                    0x8d0038ec42650644,
+                    0x311624273bfd1d33,
+                    0xb7970386fee29476,
+                    0x8a7d43b578633074
+                ],
+                arr![
+                    0x94b2b8fda02f34a6,
+                    0x9b08923d10c67fd9,
+                    0xe8a8529f035efa25,
+                    0x781f9c58d6645fa9
+                ]
+            ),
+            arr![
+                0xf84d7feea235d19e,
+                0x960d91ea2b369d59,
+                0xceeeb0e7fb839a50,
+                0x125da75ca1fed0ca
+            ]
+        );
+        assert_eq!(
+            wsub(
+                arr![
+                    0x8cb4a0d7d6225675,
+                    0x65aa9c8279f248b0,
+                    0xdc6bf1e1a399f82a,
+                    0x3b5f3d86268ecc45
+                ],
+                arr![
+                    0x26d0b944a2863a7f,
+                    0xed038db4de383784,
+                    0x63d2e49085ef3430,
+                    0x03e0a813bdc2ae99
+                ]
+            ),
+            arr![
+                0x65e3e793339c1bf6,
+                0x78a70ecd9bba112c,
+                0x78990d511daac3f9,
+                0x377e957268cc1dac
+            ]
+        );
+        assert_eq!(
+            wsub(
+                arr![
+                    0x26d0b944a2863a7f,
+                    0xed038db4de383784,
+                    0x63d2e49085ef3430,
+                    0x03e0a813bdc2ae99
+                ],
+                arr![
+                    0x8cb4a0d7d6225675,
+                    0x65aa9c8279f248b0,
+                    0xdc6bf1e1a399f82a,
+                    0x3b5f3d86268ecc45
+                ]
+            ),
+            arr![
+                0x9a1c186ccc63e40a,
+                0x8758f1326445eed3,
+                0x8766f2aee2553c06,
+                0xc8816a8d9733e253
+            ]
+        );
+        assert_eq!(
+            wsub(
+                arr![
+                    0xc6f8da3eabe19f58,
+                    0x28ce6f2410645d51,
+                    0xf51e8722c21b6092,
+                    0x0af438d297524d6a,
+                    0xc7b317d94d1fe09f,
+                    0xd2d5844307f062ce,
+                    0x44f9794cdd933160,
+                    0x9841811779061596
+                ],
+                arr![
+                    0xeb8f624fb804d820,
+                    0x633a50eee0f9e038,
+                    0xc9c18070b6d13089,
+                    0x6d4b9adbebcd1f5e,
+                    0xba6676b3651c5253,
+                    0x93b05a04cd085b71,
+                    0xf6ced90a71d2af72,
+                    0x2257989fef829c88
+                ]
+            ),
+            arr![
+                0xdb6977eef3dcc738,
+                0xc5941e352f6a7d18,
+                0x2b5d06b20b4a3008,
+                0x9da89df6ab852e0c,
+                0x0d4ca125e8038e4b,
+                0x3f252a3e3ae8075d,
+                0x4e2aa0426bc081ee,
+                0x75e9e8778983790d
+            ]
+        );
+        assert_eq!(
+            wsub(
+                arr![
+                    0xeb8f624fb804d820,
+                    0x633a50eee0f9e038,
+                    0xc9c18070b6d13089,
+                    0x6d4b9adbebcd1f5e,
+                    0xba6676b3651c5253,
+                    0x93b05a04cd085b71,
+                    0xf6ced90a71d2af72,
+                    0x2257989fef829c88
+                ],
+                arr![
+                    0xc6f8da3eabe19f58,
+                    0x28ce6f2410645d51,
+                    0xf51e8722c21b6092,
+                    0x0af438d297524d6a,
+                    0xc7b317d94d1fe09f,
+                    0xd2d5844307f062ce,
+                    0x44f9794cdd933160,
+                    0x9841811779061596
+                ]
+            ),
+            arr![
+                0x249688110c2338c8,
+                0x3a6be1cad09582e7,
+                0xd4a2f94df4b5cff7,
+                0x62576209547ad1f3,
+                0xf2b35eda17fc71b4,
+                0xc0dad5c1c517f8a2,
+                0xb1d55fbd943f7e11,
+                0x8a161788767c86f2
+            ]
+        );
     }
 }

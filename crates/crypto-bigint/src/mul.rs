@@ -32,14 +32,20 @@ impl<S: ArrayLength> BigUInt<S> {
                 output[i + j] = prod as u64;
                 carry = (prod >> 64) as u64;
             }
-            //output[i + self.limbs.len()] = carry;
         }
         BigUInt { limbs: output }
     }
 }
+impl<S: ArrayLength> BigInt<S> {
+    pub(crate) fn truncating_mul(&self, other: &BigInt<S>) -> BigInt<S> {
+        let lhs: BigUInt<S> = self.clone().into();
+        let rhs: BigUInt<S> = other.clone().into();
+        lhs.truncating_mul(&rhs).into()
+    }
+}
 
 impl<S: ArrayLength + Add> BigInt<S> {
-    pub(crate) fn widening_mul<const O: usize>(&self, other: &BigInt<S>) -> BigInt<Double<S>>
+    pub(crate) fn widening_mul(&self, other: &BigInt<S>) -> BigInt<Double<S>>
     where
         Double<S>: ArrayLength,
     {
@@ -532,7 +538,7 @@ mod tests {
     where
         Double<S>: ArrayLength,
     {
-        a.widening_mul::<0>(b)
+        a.widening_mul(b)
     }
 
     fn smul<S: ArrayLength + Add>(
