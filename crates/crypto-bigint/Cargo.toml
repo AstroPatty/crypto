@@ -5,3 +5,4 @@ edition = "2024"
 
 [dependencies]
 generic-array = "1.4.5"
+rand = "0.10.5"

@@ -13,10 +13,10 @@ where
     Double<S>: ArrayLength,
 {
     if !div.get_bit(0).unwrap() {
-        todo!("Modular exponentiation is only supported for odd exponents");
+        todo!("Modular exponentiation is only supported for odd moduli");
     }
 
-    let logr = get_logr(div);
+    let logr = 64 * div.limbs.len() as u64;
     let divp = get_divp(div.limbs[0]);
     let r2mod = get_r2mod(logr, div);
     let basemont = reduce(&base.widening_mul(&r2mod), div, divp);
@@ -30,14 +30,6 @@ where
     reduce(&resultmont.widen(), div, divp)
 }
 
-pub(crate) fn get_logr<S: ArrayLength>(div: &BigUInt<S>) -> u64 {
-    for (i, &limb) in div.limbs.iter().enumerate().rev() {
-        if limb != 0 {
-            return ((i + 1) * 64) as u64;
-        }
-    }
-    return 0;
-}
 fn get_divp(limb0: u64) -> u64 {
     let mut guess = limb0;
     for _ in 0..5 {

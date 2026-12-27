@@ -55,6 +55,9 @@ impl<S: ArrayLength> BigUInt<S> {
             .iter()
             .flat_map(|&limb| (0..64).map(move |bitnum| ((limb >> bitnum) & 1) == 1))
     }
+    pub(crate) fn eq(&self, other: &BigUInt<S>) -> bool {
+        self.limbs == other.limbs
+    }
 
     pub(crate) fn shift_right_one(&self) -> BigUInt<S> {
         let len = self.limbs.len();
@@ -68,6 +71,18 @@ impl<S: ArrayLength> BigUInt<S> {
         for (i, &limb) in self.limbs.iter().enumerate() {
             output[i] = (limb << 1) + carry;
             carry = ((limb >> 63) == 1) as u64;
+        }
+        BigUInt { limbs: output }
+    }
+    pub(crate) fn bit_shift_right(&self) -> BigUInt<S> {
+        let mut carry: bool = false;
+        let mut output: GenericArray<u64, S> = GenericArray::default();
+        for (i, &limb) in self.limbs.iter().enumerate().rev() {
+            output[i] = limb >> 1;
+            if carry {
+                output[i] = output[i] | (1 << 63);
+            }
+            carry = (limb & 1) == 1
         }
         BigUInt { limbs: output }
     }
@@ -106,7 +121,7 @@ impl<S: ArrayLength> BigUInt<S> {
 
     pub(crate) fn get_bit(&self, bitnum: usize) -> Option<bool> {
         let limbnum = bitnum / 64;
-        if limbnum > self.nwords() {
+        if limbnum >= self.nwords() {
             return None;
         }
         let bitnum = bitnum % 64;
@@ -461,6 +476,13 @@ mod tests {
         check::<U16>();
         check::<U32>();
         check::<U64>();
+    }
+    #[test]
+    fn test_bit_shift_right() {
+        let limbs: GenericArray<u64, _> = arr![0, 1];
+        let val = BigUInt { limbs };
+        let res = val.bit_shift_right().limbs;
+        assert_eq!(res, arr![1 << 63, 0]);
     }
 
     #[test]
