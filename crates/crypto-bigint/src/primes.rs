@@ -7,6 +7,25 @@ use rand::{Rng, RngExt};
 use crate::bigint::{BigUInt, Double};
 use crate::exp::mod_exp;
 
+pub fn generate_prime<S: ArrayLength + Add + Div<U2>>() -> BigUInt<S>
+where
+    Double<S>: ArrayLength,
+{
+    let mut limbs: GenericArray<u64, S> = GenericArray::default();
+    let mut rng = rand::rng();
+    let len = limbs.len();
+    limbs[0] = rng.random::<u64>() | 1;
+    for i in 1..len - 1 {
+        limbs[i] = rng.random()
+    }
+    limbs[len - 1] = rng.random_range((1 << 63)..u64::MAX);
+    let mut result = BigUInt { limbs };
+    while !miller_rabin_test(&result) {
+        result = result.wrapping_add(&2.into());
+    }
+    result
+}
+
 pub(crate) fn miller_rabin_test<S: ArrayLength + Add + Div<U2>>(val: &BigUInt<S>) -> bool
 where
     Double<S>: ArrayLength,
@@ -69,7 +88,7 @@ fn miller_rabin_base<S: ArrayLength>(val: &BigUInt<S>) -> BigUInt<S> {
 
 mod tests {
     use super::*;
-    use generic_array::arr;
+    use generic_array::{arr, typenum::U16};
 
     #[test]
     fn test_known() {
@@ -79,5 +98,10 @@ mod tests {
         let b = (BigUInt { limbs: p127_limbs }).wrapping_subtract(&BigUInt::one());
         assert!(miller_rabin_test(&a));
         assert!(miller_rabin_test(&b));
+    }
+    #[test]
+    fn test_gen_prime() {
+        let result = generate_prime(U16::new());
+        assert!(miller_rabin_test(&result));
     }
 }

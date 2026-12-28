@@ -5,7 +5,7 @@ use generic_array::{ArrayLength, GenericArray};
 use crate::bigint::{BigInt, BigUInt, Double};
 
 impl<S: ArrayLength + Add> BigUInt<S> {
-    pub(crate) fn widening_mul(&self, other: &BigUInt<S>) -> BigUInt<Double<S>>
+    pub fn widening_mul(&self, other: &BigUInt<S>) -> BigUInt<Double<S>>
     where
         Double<S>: ArrayLength,
     {
@@ -15,7 +15,7 @@ impl<S: ArrayLength + Add> BigUInt<S> {
     }
 }
 impl<S: ArrayLength> BigUInt<S> {
-    pub(crate) fn truncating_mul(&self, other: &BigUInt<S>) -> BigUInt<S> {
+    pub fn truncating_mul(&self, other: &BigUInt<S>) -> BigUInt<S> {
         let mut output: GenericArray<u64, S> = GenericArray::default();
 
         for i in 0..self.limbs.len() {
@@ -34,6 +34,17 @@ impl<S: ArrayLength> BigUInt<S> {
             }
         }
         BigUInt { limbs: output }
+    }
+    pub fn divide(&self, other: u64) -> (BigUInt<S>, u64) {
+        let mut output: GenericArray<u64, S> = GenericArray::default();
+        let denom = other as u128;
+        let mut rem: u128 = 0;
+        for (i, &limb) in self.limbs.iter().enumerate().rev() {
+            let num = (limb as u128) + (rem << 64);
+            (output[i], rem) = ((num / denom) as u64, num % denom);
+        }
+        let result = BigUInt { limbs: output };
+        (result, rem as u64)
     }
 }
 impl<S: ArrayLength> BigInt<S> {

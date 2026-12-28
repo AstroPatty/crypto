@@ -1,45 +1,55 @@
 use generic_array::sequence::GenericSequence;
 use generic_array::typenum::{Quot, Sum, U2, U4, U8, U16, U32, U64};
 use generic_array::{ArrayLength, GenericArray};
+use rand::{Rng, RngExt};
 use std::ops::{Add, Div, Sub};
 use std::ptr;
 
-pub(crate) type Double<S> = Sum<S, S>;
-pub(crate) type Half<S> = Quot<S, U2>;
-pub(crate) type UInt128 = BigUInt<U2>;
-pub(crate) type UInt256 = BigUInt<U4>;
-pub(crate) type UInt512 = BigUInt<U8>;
-pub(crate) type UInt1024 = BigUInt<U16>;
-pub(crate) type UInt2048 = BigUInt<U32>;
-pub(crate) type UInt4096 = BigUInt<U64>;
+pub type Double<S> = Sum<S, S>;
+pub type Half<S> = Quot<S, U2>;
+pub type UInt128 = BigUInt<U2>;
+pub type UInt256 = BigUInt<U4>;
+pub type UInt512 = BigUInt<U8>;
+pub type UInt1024 = BigUInt<U16>;
+pub type UInt2048 = BigUInt<U32>;
+pub type UInt4096 = BigUInt<U64>;
 
-pub(crate) type Int128 = BigInt<U2>;
-pub(crate) type Int256 = BigInt<U4>;
-pub(crate) type Int512 = BigInt<U8>;
-pub(crate) type Int1024 = BigInt<U16>;
-pub(crate) type Int2048 = BigInt<U32>;
-pub(crate) type Int4096 = BigInt<U64>;
+pub type Int128 = BigInt<U2>;
+pub type Int256 = BigInt<U4>;
+pub type Int512 = BigInt<U8>;
+pub type Int1024 = BigInt<U16>;
+pub type Int2048 = BigInt<U32>;
+pub type Int4096 = BigInt<U64>;
 
 #[derive(Clone, Debug)]
-pub(crate) struct BigUInt<S: ArrayLength> {
-    pub(crate) limbs: GenericArray<u64, S>,
+pub struct BigUInt<S: ArrayLength> {
+    pub limbs: GenericArray<u64, S>,
 }
 #[derive(Clone, Debug)]
-pub(crate) struct BigInt<S: ArrayLength> {
-    pub(crate) limbs: GenericArray<u64, S>, // least -> most significant
+pub struct BigInt<S: ArrayLength> {
+    pub limbs: GenericArray<u64, S>, // least -> most significant
 }
 
 impl<S: ArrayLength> BigUInt<S> {
-    pub(crate) fn zero() -> BigUInt<S> {
+    pub fn zero() -> BigUInt<S> {
         let limbs = GenericArray::default();
         return BigUInt { limbs };
     }
-    pub(crate) fn one() -> BigUInt<S> {
+    pub fn one() -> BigUInt<S> {
         let mut limbs = GenericArray::default();
         limbs[0] = 1;
         return BigUInt { limbs };
     }
-    pub(crate) fn gte(&self, other: &BigUInt<S>) -> bool {
+    pub fn random() -> BigUInt<S> {
+        let mut limbs = GenericArray::<u64, S>::default();
+        let mut rng = rand::rng();
+        let len = limbs.len();
+        for i in 0..len {
+            limbs[i] = rng.random();
+        }
+        BigUInt { limbs }
+    }
+    pub fn gte(&self, other: &BigUInt<S>) -> bool {
         for (i, &lhs_limb) in self.limbs.iter().enumerate().rev() {
             let rhs_limb = other.limbs[i];
             if lhs_limb > rhs_limb {
@@ -50,22 +60,22 @@ impl<S: ArrayLength> BigUInt<S> {
         }
         return true;
     }
-    pub(crate) fn bits(&self) -> impl DoubleEndedIterator<Item = bool> {
+    pub fn bits(&self) -> impl DoubleEndedIterator<Item = bool> {
         self.limbs
             .iter()
             .flat_map(|&limb| (0..64).map(move |bitnum| ((limb >> bitnum) & 1) == 1))
     }
-    pub(crate) fn eq(&self, other: &BigUInt<S>) -> bool {
+    pub fn eq(&self, other: &BigUInt<S>) -> bool {
         self.limbs == other.limbs
     }
 
-    pub(crate) fn shift_right_one(&self) -> BigUInt<S> {
+    pub fn shift_right_one(&self) -> BigUInt<S> {
         let len = self.limbs.len();
         let mut limbs: GenericArray<u64, S> = GenericArray::default();
         limbs.as_mut_slice()[0..len - 1].copy_from_slice(&self.limbs[1..]);
         BigUInt { limbs }
     }
-    pub(crate) fn bit_shift_left(&self) -> BigUInt<S> {
+    pub fn bit_shift_left(&self) -> BigUInt<S> {
         let mut carry: u64 = 0;
         let mut output: GenericArray<u64, S> = GenericArray::default();
         for (i, &limb) in self.limbs.iter().enumerate() {
@@ -74,7 +84,7 @@ impl<S: ArrayLength> BigUInt<S> {
         }
         BigUInt { limbs: output }
     }
-    pub(crate) fn bit_shift_right(&self) -> BigUInt<S> {
+    pub fn bit_shift_right(&self) -> BigUInt<S> {
         let mut carry: bool = false;
         let mut output: GenericArray<u64, S> = GenericArray::default();
         for (i, &limb) in self.limbs.iter().enumerate().rev() {
@@ -87,13 +97,13 @@ impl<S: ArrayLength> BigUInt<S> {
         BigUInt { limbs: output }
     }
 
-    pub(crate) fn nbits(&self) -> usize {
+    pub fn nbits(&self) -> usize {
         return self.limbs.len() * 64;
     }
-    pub(crate) fn nwords(&self) -> usize {
+    pub fn nwords(&self) -> usize {
         return self.limbs.len();
     }
-    pub(crate) fn mod_2rn(&self, power: usize) -> Self {
+    pub fn mod_2rn(&self, power: usize) -> Self {
         let limb_index = power / 64;
         let bit_index = power % 64;
         let mut limbs: GenericArray<u64, S> = GenericArray::default();
@@ -108,7 +118,7 @@ impl<S: ArrayLength> BigUInt<S> {
         }
         BigUInt { limbs }
     }
-    pub(crate) fn negate(&self) -> Option<BigInt<S>> {
+    pub fn negate(&self) -> Option<BigInt<S>> {
         if self.get_bit(self.limbs.len() * 64 - 1).unwrap() {
             return None;
         }
@@ -119,7 +129,7 @@ impl<S: ArrayLength> BigUInt<S> {
         output.checked_add(&BigInt::<S>::one())
     }
 
-    pub(crate) fn get_bit(&self, bitnum: usize) -> Option<bool> {
+    pub fn get_bit(&self, bitnum: usize) -> Option<bool> {
         let limbnum = bitnum / 64;
         if limbnum >= self.nwords() {
             return None;
@@ -131,34 +141,34 @@ impl<S: ArrayLength> BigUInt<S> {
     }
 }
 impl<S: ArrayLength> BigInt<S> {
-    pub(crate) fn zero() -> BigInt<S> {
+    pub fn zero() -> BigInt<S> {
         let limbs = GenericArray::default();
         return BigInt { limbs };
     }
-    pub(crate) fn one() -> BigInt<S> {
+    pub fn one() -> BigInt<S> {
         let mut limbs = GenericArray::default();
         limbs[0] = 1;
         return BigInt { limbs };
     }
-    pub(crate) fn negative_one() -> BigInt<S> {
+    pub fn negative_one() -> BigInt<S> {
         let limbs = GenericArray::generate(|_| u64::MAX);
         return BigInt { limbs };
     }
-    pub(crate) fn nbits(&self) -> usize {
+    pub fn nbits(&self) -> usize {
         return self.limbs.len() * 64;
     }
-    pub(crate) fn nwords(&self) -> usize {
+    pub fn nwords(&self) -> usize {
         return self.limbs.len();
     }
-    pub(crate) fn is_negative(&self) -> bool {
+    pub fn is_negative(&self) -> bool {
         (self.limbs[self.nwords() - 1] >> 63) == 1
     }
-    pub(crate) fn negate(&self) -> Option<BigInt<S>> {
+    pub fn negate(&self) -> Option<BigInt<S>> {
         let self_uint: BigUInt<S> = self.clone().into();
         self_uint.negate()
     }
 
-    pub(crate) fn get_bit(&self, bitnum: usize) -> Option<bool> {
+    pub fn get_bit(&self, bitnum: usize) -> Option<bool> {
         let limbnum = bitnum / 64;
         if limbnum > self.nwords() {
             return None;
@@ -170,7 +180,7 @@ impl<S: ArrayLength> BigInt<S> {
     }
 }
 impl<S: ArrayLength + Add> BigUInt<S> {
-    pub(crate) fn widen(&self) -> BigUInt<Double<S>>
+    pub fn widen(&self) -> BigUInt<Double<S>>
     where
         Double<S>: ArrayLength,
     {
@@ -185,7 +195,7 @@ impl<S: ArrayLength + Add> BigUInt<S> {
     }
 }
 impl<S: ArrayLength + Div<U2>> BigUInt<S> {
-    pub(crate) fn truncate_from(wide: &BigUInt<Double<S>>) -> BigUInt<S>
+    pub fn truncate_from(wide: &BigUInt<Double<S>>) -> BigUInt<S>
     where
         S: Add,
         Double<S>: ArrayLength,
@@ -199,7 +209,7 @@ impl<S: ArrayLength + Div<U2>> BigUInt<S> {
 }
 
 impl<S: ArrayLength + Add> BigInt<S> {
-    pub(crate) fn extend(&self) -> BigInt<Double<S>>
+    pub fn extend(&self) -> BigInt<Double<S>>
     where
         Double<S>: ArrayLength,
     {

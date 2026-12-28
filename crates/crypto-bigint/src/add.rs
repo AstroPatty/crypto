@@ -3,7 +3,7 @@ use generic_array::{ArrayLength, GenericArray};
 use crate::bigint::{BigInt, BigUInt};
 
 impl<S: ArrayLength> BigUInt<S> {
-    pub(crate) fn carrying_add(&self, rhs: &BigUInt<S>) -> (BigUInt<S>, bool) {
+    pub fn carrying_add(&self, rhs: &BigUInt<S>) -> (BigUInt<S>, bool) {
         let mut carry = false;
         let mut output = GenericArray::<u64, S>::default();
         for (i, (&lhs_limb, &rhs_limb)) in self.limbs.iter().zip(&rhs.limbs).enumerate() {
@@ -11,16 +11,16 @@ impl<S: ArrayLength> BigUInt<S> {
         }
         return (BigUInt { limbs: output }, carry);
     }
-    pub(crate) fn checked_add(&self, rhs: &BigUInt<S>) -> Option<BigUInt<S>> {
+    pub fn checked_add(&self, rhs: &BigUInt<S>) -> Option<BigUInt<S>> {
         let (result, carry) = self.carrying_add(rhs);
         if carry { None } else { Some(result) }
     }
-    pub(crate) fn wrapping_add(&self, rhs: &BigUInt<S>) -> BigUInt<S> {
+    pub fn wrapping_add(&self, rhs: &BigUInt<S>) -> BigUInt<S> {
         let (result, _) = self.carrying_add(rhs);
         result
     }
 
-    pub(crate) fn wrapping_subtract(&self, rhs: &BigUInt<S>) -> BigUInt<S> {
+    pub fn wrapping_subtract(&self, rhs: &BigUInt<S>) -> BigUInt<S> {
         let mut limbs: GenericArray<u64, S> = GenericArray::default();
         let mut borrow = false;
         for (i, lhs) in self.limbs.iter().enumerate() {
@@ -30,7 +30,7 @@ impl<S: ArrayLength> BigUInt<S> {
     }
 }
 impl<S: ArrayLength> BigInt<S> {
-    pub(crate) fn carrying_add(&self, rhs: &BigInt<S>) -> (BigInt<S>, bool) {
+    pub fn carrying_add(&self, rhs: &BigInt<S>) -> (BigInt<S>, bool) {
         let lhs: BigUInt<S> = self.clone().into();
         let same_sign = !(self.is_negative() ^ rhs.is_negative());
         let (result_uint, _) = lhs.carrying_add(&rhs.clone().into());
@@ -38,7 +38,7 @@ impl<S: ArrayLength> BigInt<S> {
         let carry = same_sign && (rhs.is_negative() != result.is_negative());
         (result, carry)
     }
-    pub(crate) fn checked_add(&self, rhs: &BigInt<S>) -> Option<BigInt<S>> {
+    pub fn checked_add(&self, rhs: &BigInt<S>) -> Option<BigInt<S>> {
         let (result, overflow) = self.carrying_add(rhs);
         if overflow { None } else { Some(result) }
     }

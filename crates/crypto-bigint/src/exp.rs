@@ -4,7 +4,7 @@ use generic_array::{ArrayLength, GenericArray, typenum::U2};
 
 use crate::bigint::{BigUInt, Double};
 
-pub(crate) fn mod_exp<S: ArrayLength + Add + Div<U2>>(
+pub fn mod_exp<S: ArrayLength + Add + Div<U2>>(
     base: &BigUInt<S>,
     exp: &BigUInt<S>,
     div: &BigUInt<S>,
