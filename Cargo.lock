@@ -41,6 +41,10 @@ name = "crypto-core"
 version = "0.1.0"
 
 [[package]]
+name = "crypto-hash"
+version = "0.1.0"
+
+[[package]]
 name = "crypto-rsa"
 version = "0.1.0"
 dependencies = [
