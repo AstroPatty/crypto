@@ -8,9 +8,12 @@ fn print_hex(msg: &[u32]) {
     print!("\n");
 }
 
-pub(crate) struct Sha256;
+pub struct Sha256;
 impl HashFunction for Sha256 {
-    const OUTPUT_BYTE_SIZE: u64 = 32;
+    fn output_byte_size(&self) -> u64 {
+        32
+    }
+
     fn hash(&self, message: &[u8]) -> Box<[u8]> {
         let result = sha256_impl(message);
         let bytes: Vec<u8> = result.iter().flat_map(|&num| num.to_be_bytes()).collect();

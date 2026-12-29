@@ -49,7 +49,9 @@ name = "crypto-rsa"
 version = "0.1.0"
 dependencies = [
  "crypto-bigint",
+ "crypto-hash",
  "generic-array",
+ "rand",
 ]
 
 [[package]]

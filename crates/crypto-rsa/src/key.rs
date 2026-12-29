@@ -85,10 +85,12 @@ mod tests {
     #[test]
     fn test_encrypt_round_trip() {
         let key = generate_key::<U8>();
-        let message = BigUInt::<U16>::random();
+        let mut message = BigUInt::<U16>::random();
+        message.limbs[15] = message.limbs[15] & ((2 << 15) - 1);
+
         let c = key.encrypt(&message);
         let de = key.decrypt(&c);
-        println!("{:?}", de.limbs);
+        println!("{:?}", message.limbs);
         assert!(de.eq(&message));
     }
 

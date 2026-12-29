@@ -1,7 +1,7 @@
 mod constants;
-mod hash;
-mod mgf;
-mod sha256;
+pub mod hash;
+pub mod mgf;
+pub mod sha256;
 pub fn add(left: u64, right: u64) -> u64 {
     left + right
 }

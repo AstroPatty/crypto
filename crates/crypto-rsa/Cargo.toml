@@ -5,4 +5,6 @@ edition = "2024"
 
 [dependencies]
 crypto-bigint = { path = "../crypto-bigint" }
+crypto-hash = { path = "../crypto-hash"}
 generic-array = "1.4.5"
+rand = "0.10.5"

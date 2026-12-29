@@ -1,12 +1,12 @@
 use crate::hash::HashFunction;
 
-fn mgf1<T: HashFunction>(seed: &[u8], output_len: u64, hash_function: &T) -> Option<Box<[u8]>> {
-    let max_size = (2 << 32) * T::OUTPUT_BYTE_SIZE;
+pub fn mgf1<T: HashFunction>(seed: &[u8], output_len: u64, hash_function: &T) -> Option<Box<[u8]>> {
+    let max_size = (2 << 32) * hash_function.output_byte_size();
     if output_len > max_size {
         return None;
     }
     let mut t: Vec<u8> = Vec::new();
-    let nrounds = output_len.div_ceil(T::OUTPUT_BYTE_SIZE);
+    let nrounds = output_len.div_ceil(hash_function.output_byte_size());
     for i in 0..nrounds {
         let app = (i as u32).to_be_bytes();
         let to_hash = [seed, app.as_slice()].concat();
