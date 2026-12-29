@@ -1,4 +1,5 @@
 use crate::constants::{H, K};
+use crate::hash::HashFunction;
 
 fn print_hex(msg: &[u32]) {
     for byte in msg {
@@ -7,7 +8,17 @@ fn print_hex(msg: &[u32]) {
     print!("\n");
 }
 
-pub fn sha256(message: &[u8]) -> [u32; 8] {
+pub(crate) struct Sha256;
+impl HashFunction for Sha256 {
+    const OUTPUT_BYTE_SIZE: u64 = 32;
+    fn hash(&self, message: &[u8]) -> Box<[u8]> {
+        let result = sha256_impl(message);
+        let bytes: Vec<u8> = result.iter().flat_map(|&num| num.to_be_bytes()).collect();
+        bytes.into_boxed_slice()
+    }
+}
+
+fn sha256_impl(message: &[u8]) -> [u32; 8] {
     let padded = pad(&message);
     let (chunks, rem) = padded.as_chunks::<64>();
     let mut state: [u32; 8] = H.clone();
@@ -123,7 +134,7 @@ mod tests {
             0xe3b0c442, 0x98fc1c14, 0x9afbf4c8, 0x996fb924, 0x27ae41e4, 0x649b934c, 0xa495991b,
             0x7852b855,
         ];
-        assert_eq!(sha256(b""), expected);
+        assert_eq!(sha256_impl(b""), expected);
     }
 
     #[test]
@@ -132,7 +143,7 @@ mod tests {
             0xba7816bf, 0x8f01cfea, 0x414140de, 0x5dae2223, 0xb00361a3, 0x96177a9c, 0xb410ff61,
             0xf20015ad,
         ];
-        assert_eq!(sha256(b"abc"), expected);
+        assert_eq!(sha256_impl(b"abc"), expected);
     }
 
     #[test]
@@ -142,7 +153,7 @@ mod tests {
             0x248d6a61, 0xd20638b8, 0xe5c02693, 0x0c3e6039, 0xa33ce459, 0x64ff2167, 0xf6ecedd4,
             0x19db06c1,
         ];
-        assert_eq!(sha256(message), expected);
+        assert_eq!(sha256_impl(message), expected);
     }
 
     #[test]
@@ -153,7 +164,7 @@ mod tests {
             0xcf5b16a7, 0x78af8380, 0x036ce59e, 0x7b049237, 0x0b249b11, 0xe8f07a51, 0xafac4503,
             0x7afee9d1,
         ];
-        assert_eq!(sha256(message), expected);
+        assert_eq!(sha256_impl(message), expected);
     }
 
     #[test]
@@ -163,6 +174,6 @@ mod tests {
             0xcdc76e5c, 0x9914fb92, 0x81a1c7e2, 0x84d73e67, 0xf1809a48, 0xa497200e, 0x046d39cc,
             0xc7112cd0,
         ];
-        assert_eq!(sha256(&message), expected);
+        assert_eq!(sha256_impl(&message), expected);
     }
 }
