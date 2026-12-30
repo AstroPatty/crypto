@@ -7,3 +7,4 @@ Do not:
  - Comment on the implementation
  - Attempt to identify bugs
  - Attempt to fix bugs
+ - Modify any library logic without being explicitly requested to do so
