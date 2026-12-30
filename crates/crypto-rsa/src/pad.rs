@@ -4,7 +4,7 @@ use crypto_hash::mgf::mgf1;
 use generic_array::{ArrayLength, GenericArray};
 use rand::{Rng, RngExt};
 
-fn pad<S: ArrayLength>(
+pub fn pad<S: ArrayLength>(
     message: &[u8],
     label: Option<&[u8]>,
     hash_function: &impl HashFunction,
@@ -38,7 +38,7 @@ fn pad<S: ArrayLength>(
     BigUInt::from_be_bytes(&encoded.as_slice())
 }
 
-fn decode<S: ArrayLength>(
+pub fn decode<S: ArrayLength>(
     msg: BigUInt<S>,
     label: Option<&[u8]>,
     hash_function: &impl HashFunction,
