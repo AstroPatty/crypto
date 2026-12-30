@@ -60,6 +60,29 @@ impl<S: ArrayLength> BigUInt<S> {
         }
         return true;
     }
+    pub fn to_be_bytes(&self) -> Box<[u8]> {
+        self.limbs
+            .iter()
+            .rev()
+            .flat_map(|&limb| limb.to_be_bytes())
+            .collect()
+    }
+    pub fn from_be_bytes(bytes: &[u8]) -> Option<Self> {
+        if bytes.len() != S::to_usize() * 8 {
+            return None;
+        }
+        let (chunks, _) = bytes.as_chunks::<8>();
+
+        let vals: Vec<u64> = chunks
+            .iter()
+            .rev()
+            .map(|&byte| u64::from_be_bytes(byte))
+            .collect();
+        let mut limbs: GenericArray<u64, S> = GenericArray::default();
+        limbs.copy_from_slice(&vals.as_slice());
+        Some(Self { limbs })
+    }
+
     pub fn bits(&self) -> impl DoubleEndedIterator<Item = bool> {
         self.limbs
             .iter()

@@ -35,23 +35,60 @@ fn pad<S: ArrayLength>(
     encoded.extend((0..hlen).map(|i| seed[i] ^ seed_mask[i]));
     encoded.extend(masked_db);
 
-    let mut result: GenericArray<u64, S> = GenericArray::default();
-    let encoded_u64: Vec<u64> = encoded
-        .chunks_exact(8)
-        .rev()
-        .map(|chunk| u64::from_be_bytes(chunk.try_into().unwrap()))
+    BigUInt::from_be_bytes(&encoded.as_slice())
+}
+
+fn decode<S: ArrayLength>(
+    msg: BigUInt<S>,
+    label: Option<&[u8]>,
+    hash_function: &impl HashFunction,
+) -> Option<Box<[u8]>> {
+    let k = S::to_usize() * 8; // for these libraries, ArraySize always refers to the number of u64s
+    let lhash: Vec<u8> = hash_function.hash(&label.unwrap_or(&[])).into();
+    let bytes = msg.to_be_bytes();
+    let hlen = hash_function.output_byte_size() as usize;
+    if bytes[0] != 0x00 {
+        return None;
+    }
+    let masked_seed: Box<[u8]> = Box::from(&bytes[1..1 + hlen]);
+    let masked_db: Box<[u8]> = Box::from(&bytes[1 + hlen..]);
+
+    let seed_mask = mgf1(&masked_db, hlen as u64, hash_function)?;
+    let seed: Box<[u8]> = (0..seed_mask.len())
+        .map(|i| seed_mask[i] ^ masked_seed[i])
         .collect();
 
-    result.copy_from_slice(encoded_u64.as_slice());
-
-    Some(BigUInt { limbs: result })
+    let db_mask = mgf1(&seed, (k - hlen - 1) as u64, hash_function)?;
+    let db: Box<[u8]> = (0..db_mask.len())
+        .map(|i| db_mask[i] ^ masked_db[i])
+        .collect();
+    if db[0..lhash.len()] != lhash {
+        return None;
+    }
+    let mut msg_start = 0;
+    for i in lhash.len()..db.len() {
+        if db[i] == 0x00 {
+            continue;
+        } else if db[i] == 0x01 {
+            msg_start = i + 1;
+            break;
+        }
+        return None;
+    }
+    if msg_start == 0 {
+        return None;
+    }
+    if msg_start == db.len() {
+        return Some(Box::from([]));
+    }
+    return Some(Box::from(&db[msg_start..]));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crypto_hash::sha256::Sha256;
-    use generic_array::typenum::U32;
+    use generic_array::typenum::{U16, U32, U64};
 
     // Known-answer vectors from Project Wycheproof,
     // testvectors_v1/rsa_oaep_2048_sha256_mgf1sha256_test.json. Wycheproof publishes
@@ -118,6 +155,10 @@ mod tests {
         // Check the helpers against the vector before relying on them.
         let (seed, expected_db) = unmask(&expected);
         assert_eq!(seed, expected_seed);
+
+        let known = BigUInt::<U32>::from_be_bytes(&expected).expect("256 bytes");
+        let decoded = decode(known, Some(&label), &Sha256);
+        assert_eq!(decoded.as_deref(), Some(message.as_slice()));
 
         // An empty label in the vectors is exercised as both `None` and `Some(&[])`.
         let mut labels = vec![Some(label.as_slice())];
@@ -289,5 +330,94 @@ mod tests {
         let first = to_bytes(&pad::<U32>(b"message", None, &Sha256).unwrap());
         let second = to_bytes(&pad::<U32>(b"message", None, &Sha256).unwrap());
         assert_ne!(unmask(&first).0, unmask(&second).0);
+    }
+
+    fn assert_round_trip<S: ArrayLength>(message: &[u8], label: Option<&[u8]>) {
+        let padded = pad::<S>(message, label, &Sha256).expect("message fits");
+        let decoded = decode(padded, label, &Sha256);
+        assert_eq!(
+            decoded.as_deref(),
+            Some(message),
+            "message length {}",
+            message.len()
+        );
+    }
+
+    /// Round-trips every message length that fits in `S`, and checks that the next one
+    /// is rejected.
+    fn round_trip_all_lengths<S: ArrayLength>() {
+        let max_len = S::to_usize() * 8 - 2 * HLEN - 2;
+        let message: Vec<u8> = (0..=max_len).map(|i| i as u8).collect();
+        for len in 0..=max_len {
+            assert_round_trip::<S>(&message[..len], None);
+        }
+        assert!(pad::<S>(&vec![0; max_len + 1], None, &Sha256).is_none());
+    }
+
+    #[test]
+    fn round_trip_all_lengths_1024() {
+        round_trip_all_lengths::<U16>();
+    }
+
+    #[test]
+    fn round_trip_all_lengths_2048() {
+        round_trip_all_lengths::<U32>();
+    }
+
+    #[test]
+    fn round_trip_all_lengths_4096() {
+        round_trip_all_lengths::<U64>();
+    }
+
+    #[test]
+    fn round_trip_separator_like_messages() {
+        // Bytes that match the padding (0x00) and separator (0x01) must survive.
+        let messages: [&[u8]; 6] = [
+            &[0x00],
+            &[0x01],
+            &[0x00, 0x00, 0x01],
+            &[0x01, 0x00, 0x00],
+            &[0x00; 190],
+            &[0x01; 190],
+        ];
+        for message in messages {
+            assert_round_trip::<U32>(message, None);
+        }
+    }
+
+    #[test]
+    fn round_trip_with_labels() {
+        for label in [&b""[..], b"label", &[0x00; 100]] {
+            assert_round_trip::<U32>(b"message", Some(label));
+        }
+    }
+
+    #[test]
+    fn missing_and_empty_labels_are_equivalent() {
+        for (pad_label, decode_label) in [(None, Some(&b""[..])), (Some(&b""[..]), None)] {
+            let padded = pad::<U32>(b"message", pad_label, &Sha256).unwrap();
+            let decoded = decode(padded, decode_label, &Sha256);
+            assert_eq!(decoded.as_deref(), Some(&b"message"[..]));
+        }
+    }
+
+    #[test]
+    fn decode_rejects_wrong_label() {
+        let padded = pad::<U32>(b"message", Some(b"label"), &Sha256).unwrap();
+        for label in [None, Some(&b"other"[..])] {
+            assert!(decode(padded.clone(), label, &Sha256).is_none());
+        }
+    }
+
+    #[test]
+    fn decode_rejects_tampering() {
+        let padded = pad::<U32>(b"message", None, &Sha256).unwrap();
+        // One bit in each of the leading byte, the masked seed and the masked data block.
+        // Limb 31 is the most significant.
+        for (limb, bit) in [(31, 56), (30, 0), (0, 0)] {
+            let mut tampered = padded.clone();
+            tampered.limbs[limb] ^= 1 << bit;
+            assert!(decode(tampered, None, &Sha256).is_none(), "limb {limb}");
+        }
     }
 }
